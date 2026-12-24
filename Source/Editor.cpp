@@ -1,10 +1,12 @@
 // Interfaz dibujada a mano. Todo se expresa en un lienzo de 1280 x 720.
 #include "Plugin.h"
+#include "BinaryData.h"
+#include "Cat3D.h"
 using juce::Colour; using juce::Path; using juce::Graphics;
 using R = juce::Rectangle<float>; using Pt = juce::Point<float>;
 
 namespace {
-const Colour ink(0xff1d1a1c), paper(0xfffdfaf6), lilac(0xffd9c8ec), peach(0xfff9cfa3), mint(0xffc3e3cb),
+Colour ink(0xff1d1a1c), paper(0xfffdfaf6), lilac(0xffd9c8ec), peach(0xfff9cfa3), mint(0xffc3e3cb),
   lemon(0xfffbe9a0), pink(0xfff6bcc8), sky(0xff9dbbe0), fur(0xff2b282c);
 const char* tabNames[] = {"Presets", "Sonido", "Motor", "FX", "Dibujar"};
 const R tabR[] = {{10,75,256,53},{266,75,247,53},{513,75,247,53},{760,75,239,53},{999,75,271,53}};
@@ -13,19 +15,34 @@ const char* rhythms[] = {"Libre","1/1","1/2","1/4","1/8","1/16"};
 const char* dests[] = {"Filtro","Tono","Volumen","Paneo"};
 const char* scales[] = {"Libre","Mayor","Menor","Pentatónica"};
 const char* dtimes[] = {"1/8","1/8 punto","1/4","1/4 punto"};
-const Colour pens[] = {ink, Colour(0xffe2607e), Colour(0xff5a86c5), Colour(0xff5fa873), Colour(0xffe7a72f)};
+Colour pens[] = {ink, Colour(0xffe2607e), Colour(0xff5a86c5), Colour(0xff5fa873), Colour(0xffe7a72f)};
+// version nocturna de un color: invierte la luminosidad y conserva el tono
+Colour night(Colour c) {
+  const float r = c.getFloatRed(), g = c.getFloatGreen(), b = c.getFloatBlue();
+  const float l = (juce::jmax(r, g, b) + juce::jmin(r, g, b)) * .5f, d = .13f + (1.f - l) * .8f - l;
+  return Colour::fromFloatRGBA(juce::jlimit(0.f, 1.f, r + d), juce::jlimit(0.f, 1.f, g + d), juce::jlimit(0.f, 1.f, b + d), c.getFloatAlpha());
+}
+void useColours(bool dark) {
+  auto pick = [dark](juce::uint32 v) { return dark ? night(Colour(v)) : Colour(v); };
+  ink = pick(0xff1d1a1c); paper = pick(0xfffdfaf6); lilac = pick(0xffd9c8ec); peach = pick(0xfff9cfa3);
+  mint = pick(0xffc3e3cb); lemon = pick(0xfffbe9a0); pink = pick(0xfff6bcc8); pens[0] = ink;
+}
 // pestaña (-1 = siempre), parametro, x, y, radio, etiqueta
 struct Knob { int tab, id; float x, y, r; const char* label; };
 const Knob knobs[] = {
- {-1,nos::attack,926,217,22,"ATAQUE"},{-1,nos::decay,1042,217,22,"DECAIMIENTO"},{-1,nos::sustain,1159,217,22,"SOSTÉN"},
- {-1,nos::cutoff,908,357,19,"CORTE"},{-1,nos::res,1038,357,19,"RES"},{-1,nos::env,1159,357,19,"ENV"},
- {-1,nos::depth,994,461,19,"PROFUND."},{-1,nos::speed,1087,461,19,"VELOCI."},{-1,nos::rhythm,1184,461,19,"RITMO"},
+ {-1,nos::attack,925,217,22,"ATAQUE"},{-1,nos::decay,1042,217,22,"DECAIMIENTO"},{-1,nos::sustain,1159,217,22,"SOSTÉN"},
+ {-1,nos::cutoff,908,356,19,"CORTE"},{-1,nos::res,1038,356,19,"RES"},{-1,nos::env,1159,356,19,"ENV"},
+ {-1,nos::depth,994,461,19,"PROFUND."},{-1,nos::speed,1088,461,19,"VELOCI."},{-1,nos::rhythm,1184,461,19,"RITMO"},
  {1,nos::release,380,210,34,"RELAJACIÓN"},{1,nos::volume,570,210,34,"VOLUMEN"},{1,nos::timbre,760,210,34,"TIMBRE"},
  {1,nos::detune,380,360,34,"DESAFINAR"},{1,nos::sub,570,360,34,"SUBGRAVE"},{1,nos::glide,760,360,34,"GLIDE"},
  {3,nos::wow,365,220,34,"CINTA"},{3,nos::noise,510,220,34,"VINILO"},{3,nos::drive,655,220,34,"CALIDEZ"},{3,nos::crush,790,220,34,"LOFI"}};
 
+juce::Typeface::Ptr typeface() {
+  static const auto face = juce::Typeface::createSystemTypefaceFor(BinaryData::fuente_ttf, BinaryData::fuente_ttfSize);
+  return face;
+}
 void text(Graphics& g, const juce::String& s, R r, float size, juce::Justification j = juce::Justification::centred, Colour c = ink) {
-  g.setColour(c); g.setFont(juce::Font(juce::FontOptions("Comic Sans MS", size, juce::Font::plain))); g.drawText(s, r, j, false);
+  g.setColour(c); g.setFont(juce::Font(juce::FontOptions(typeface()).withHeight(size))); g.drawText(s, r, j, false);
 }
 void crayon(Graphics& g, const Path& p, Colour fill, Colour stroke) {
   g.setColour(fill); g.fillPath(p);
@@ -80,20 +97,41 @@ void cat(Graphics& g, float x, float y, float s, int pose, float t, float press)
 class NostalgiaEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
   explicit NostalgiaEditor(NostalgiaProcessor& proc) : AudioProcessorEditor(proc), pr(proc) {
+    look.setDefaultSansSerifTypeface(typeface());
+    setLookAndFeel(&look);
     setResizable(true, true);
     setResizeLimits(640, 360, 1920, 1080);
     getConstrainer()->setFixedAspectRatio(16.0 / 9.0);
+    loadTheme();
     setSize(1152, 648);
     startTimerHz(30);
   }
-  ~NostalgiaEditor() override { release(); }
+  ~NostalgiaEditor() override { release(); setLookAndFeel(nullptr); }
 
   void paint(Graphics& g) override {
-    g.addTransform(juce::AffineTransform::scale(scale()));
-    g.fillAll(paper);
-    box(g, {8,8,1264,704}, paper);
+    useColours(dark);
+    if (!wallpaper.isValid()) { g.addTransform(juce::AffineTransform::scale(scale())); drawUI(g); return; }
+    // con imagen propia: la interfaz va encima y el color "papel" se vuelve translucido
+    juce::Image layer(juce::Image::ARGB, getWidth(), getHeight(), true, juce::SoftwareImageType());
+    { Graphics lg(layer); lg.addTransform(juce::AffineTransform::scale(scale())); drawUI(lg); }
+    {
+      juce::Image::BitmapData data(layer, juce::Image::BitmapData::readWrite);
+      const float alpha = strength == 0 ? .8f : strength == 1 ? .55f : .3f;
+      const int pr_ = paper.getRed(), pg = paper.getGreen(), pb = paper.getBlue();
+      for (int y = 0; y < data.height; ++y)
+        for (int x = 0; x < data.width; ++x) {
+          auto* px = reinterpret_cast<juce::PixelARGB*>(data.getPixelPointer(x, y));
+          if (std::abs(px->getRed() - pr_) < 22 && std::abs(px->getGreen() - pg) < 22 && std::abs(px->getBlue() - pb) < 22) px->multiplyAlpha(alpha);
+        }
+    }
+    g.drawImage(wallpaper, getLocalBounds().toFloat(), juce::RectanglePlacement::fillDestination);
+    g.drawImageAt(layer, 0, 0);
+  }
+  void drawUI(Graphics& g) {
+    g.drawImage(dark ? artDark : art, R(0, 0, 1280, 720));
     drawHeader(g);
     drawPresets(g);
+    if (tab == 1 || tab == 2 || tab == 3) { g.setColour(paper); g.fillRect(288.f, 134.f, 566.f, 340.f); }
     if (tab == 1) box(g, {292,140,560,330}, peach.withAlpha(.18f));
     else if (tab == 2) drawEngine(g);
     else if (tab == 3) drawFx(g);
@@ -109,7 +147,8 @@ public:
     const Pt m = e.position / scale(); const float x = m.x, y = m.y;
     auto hit = [&](float a, float b, float w, float h) { return R(a, b, w, h).contains(m); };
     for (int i = 0; i < 5; ++i) if (tabR[i].contains(m)) { tab = i; repaint(); return; }
-    if (hit(770,20,45,45)) pr.toggleFavourite(pr.presetName(pr.currentPreset()));
+    if (hit(880,22,120,42)) themeMenu();
+    else if (hit(770,20,45,45)) pr.toggleFavourite(pr.presetName(pr.currentPreset()));
     else if (hit(1155,25,40,35)) setSize(getWidth() > 800 ? 704 : 1152, getWidth() > 800 ? 396 : 648);
     else if (hit(1205,20,45,45)) { pr.panicRequest = true; say("Silencio"); }
     else if (hit(30,195,241,41)) presetMenu();
@@ -146,13 +185,17 @@ public:
       else { drawing = true; stroke = juce::String(pen); addPoint(m); }
     }
     else if (tab == 0 && pianoNote(m) >= 0) { playing = pianoNote(m); pr.keys.noteOn(1, playing, .8f); }
+    else if (tab == 0 && stage().contains(m)) { orbiting = true; last = m; }
     else for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) { startDrag(k.id, y); break; }
     repaint();
   }
 
   void mouseDrag(const juce::MouseEvent& e) override {
     const Pt m = e.position / scale();
-    if (drawing) addPoint(m);
+    if (orbiting) {
+      yaw += (m.x - last.x) * .012f; pitch = juce::jlimit(-.1f, 1.2f, pitch + (m.y - last.y) * .008f); last = m;
+    }
+    else if (drawing) addPoint(m);
     else if (sliding) slide(m.x);
     else if (dragId >= 0) {
       auto* p = pr.param(dragId); const auto range = p->getNormalisableRange();
@@ -164,11 +207,13 @@ public:
   void mouseUp(const juce::MouseEvent&) override { release(); }
   void mouseDoubleClick(const juce::MouseEvent& e) override {
     const Pt m = e.position / scale();
+    if (tab == 0 && stage().contains(m)) { yaw = .12f; pitch = .46f; zoom = 1.38f; }
     for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) {
       auto* p = pr.param(k.id); p->setValueNotifyingHost(p->getDefaultValue()); }
   }
   void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {
     const Pt m = e.position / scale(); const int dir = w.deltaY > 0 ? 1 : -1;
+    if (tab == 0 && stage().contains(m)) zoom = juce::jlimit(.8f, 2.2f, zoom + dir * .1f);
     if (R(20,145,263,300).contains(m)) first = juce::jlimit(0, pr.numPresets() - 5, first - dir);
     for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8)
       pr.set(k.id, pr.get(k.id) + dir * (k.id == nos::rhythm ? 1.f : 3.f));
@@ -177,6 +222,64 @@ public:
 
 private:
   NostalgiaProcessor& pr;
+  juce::LookAndFeel_V4 look;
+  bool dark = false; int strength = 1;
+  juce::Image wallpaper, artDark;
+  std::unique_ptr<juce::FileChooser> chooser;
+
+  static juce::File themeFolder() {
+    auto f = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Nostalgia");
+    f.createDirectory(); return f;
+  }
+  void loadTheme() {
+    const auto v = juce::StringArray::fromTokens(themeFolder().getChildFile("tema.txt").loadFileAsString(), " ", "");
+    dark = v[0] == "1"; strength = v.size() > 1 ? v[1].getIntValue() : 1;
+    wallpaper = juce::ImageFileFormat::loadFrom(themeFolder().getChildFile("fondo_usuario"));
+    // fondo oscuro a partir del dibujo; el logo y las miniaturas se quedan claros
+    artDark = juce::SoftwareImageType().convert(art).createCopy();
+    juce::Image::BitmapData data(artDark, juce::Image::BitmapData::readWrite);
+    const juce::Rectangle<int> keep[] = {{14,14,98,60},{309,520,97,82},{419,520,97,82},{532,520,103,82},{649,520,98,82}};
+    for (int y = 0; y < data.height; ++y)
+      for (int x = 0; x < data.width; ++x) {
+        bool skip = false; for (auto& k : keep) skip |= k.contains(x, y);
+        if (!skip) data.setPixelColour(x, y, night(data.getPixelColour(x, y)));
+      }
+  }
+  void saveTheme() { themeFolder().getChildFile("tema.txt").replaceWithText(juce::String(dark ? 1 : 0) + " " + juce::String(strength)); repaint(); }
+  void themeMenu() {
+    juce::PopupMenu menu;
+    menu.addItem(1, "Claro", true, !dark); menu.addItem(2, "Oscuro", true, dark);
+    menu.addSeparator();
+    menu.addItem(3, "Subir mi imagen...");
+    menu.addItem(4, "Quitar mi imagen", wallpaper.isValid());
+    menu.addItem(5, "Imagen: suave", wallpaper.isValid(), strength == 0);
+    menu.addItem(6, "Imagen: media", wallpaper.isValid(), strength == 1);
+    menu.addItem(7, "Imagen: fuerte", wallpaper.isValid(), strength == 2);
+    juce::Component::SafePointer<NostalgiaEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withParentComponent(this), [safe](int r) {
+      if (safe == nullptr || r == 0) return;
+      if (r <= 2) safe->dark = r == 2;
+      else if (r == 3) safe->chooseImage();
+      else if (r == 4) { safe->wallpaper = {}; themeFolder().getChildFile("fondo_usuario").deleteFile(); }
+      else safe->strength = r - 5;
+      safe->saveTheme();
+    });
+  }
+  void chooseImage() {
+    chooser = std::make_unique<juce::FileChooser>("Elige una imagen", juce::File(), "*.png;*.jpg;*.jpeg");
+    juce::Component::SafePointer<NostalgiaEditor> safe(this);
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe](const juce::FileChooser& fc) {
+      const auto file = fc.getResult();
+      if (safe == nullptr || !file.existsAsFile()) return;
+      const auto img = juce::ImageFileFormat::loadFrom(file);
+      if (!img.isValid()) { safe->say("No pude abrir esa imagen"); return; }
+      file.copyFileTo(themeFolder().getChildFile("fondo_usuario"));
+      safe->wallpaper = img; safe->repaint();
+    });
+  }
+  std::vector<cat3d::Face> faces;
+  float yaw = .12f, pitch = .46f, zoom = 1.38f; bool orbiting = false; Pt last;
+  const juce::Image art = juce::ImageCache::getFromMemory(BinaryData::fondo_png, BinaryData::fondo_pngSize);
   int tab = 0, first = 0, lastPreset = -1, dragId = -1, playing = -1, pen = 0, toastTicks = 0, confirmTicks = 0;
   float dragY = 0, dragStart = 0, t = 0, press = 0; bool sliding = false, drawing = false;
   juce::String toast, stroke;
@@ -194,7 +297,7 @@ private:
     if (dragId >= 0) pr.param(dragId)->endChangeGesture();
     if (playing >= 0) pr.keys.noteOff(1, playing, 0);
     if (drawing) pr.state.state.setProperty("draw", pr.state.state.getProperty("draw").toString() + stroke + ";", nullptr);
-    dragId = playing = -1; sliding = drawing = false;
+    dragId = playing = -1; sliding = drawing = orbiting = false;
   }
   void addPoint(Pt m) {
     if (stroke.length() < 4000) stroke << " " << juce::roundToInt(juce::jlimit(294.f, 850.f, m.x)) << " " << juce::roundToInt(juce::jlimit(182.f, 468.f, m.y));
@@ -246,23 +349,20 @@ private:
   }
   void button(Graphics& g, R r, const juce::String& s, bool on) { box(g, r, on ? lilac : paper); text(g, s, r, 16); }
 
+  // borra una zona del dibujo para escribir encima el valor actual
+  void patch(Graphics& g, float cx, float cy, float w, float h, const juce::String& v, float size) {
+    R r(cx - w / 2, cy - h / 2, w, h);
+    g.setColour(paper); g.fillRect(r); text(g, v, r, size);
+  }
   void drawHeader(Graphics& g) {
-    box(g, {14,14,96,58}, lilac); cat(g, 62, 46, .3f, 0, 0, 0);
-    text(g, "Nostalgia", {130,14,240,58}, 46, juce::Justification::centredLeft); noteIcon(g, 368, 44, 30); noteIcon(g, 406, 40, 30);
-    heart(g, 792, 42, 36, pr.isFavourite(pr.presetName(pr.currentPreset())));
-    g.setColour(ink); g.drawLine(1163, 48, 1187, 48, 3); g.drawLine(1216, 30, 1240, 55, 3); g.drawLine(1240, 30, 1216, 55, 3);
-    const Colour cols[] = {lilac, peach, mint, lemon, pink};
-    for (int i = 0; i < 5; ++i) {
-      box(g, tabR[i], cols[i].withAlpha(i == tab ? 1.f : .6f), 2);
-      text(g, tabNames[i], tabR[i], i == tab ? 27.f : 23.f);
-    }
+    button(g, {880,24,120,38}, "Tema", false);
+    if (!pr.isFavourite(pr.presetName(pr.currentPreset()))) heart(g, 792, 42, 36, false);
+    if (tab > 0) { g.setColour(ink); g.fillRoundedRectangle(tabR[tab].getX() + 14, 122, tabR[tab].getWidth() - 28, 5, 2.5f); }
   }
   void drawPresets(Graphics& g) {
-    box(g, {20,145,263,380}, lilac.withAlpha(.25f));
-    text(g, "PRESETS", {36,150,120,34}, 20, juce::Justification::centredLeft); heart(g, 152, 167, 18, true);
-    box(g, {30,195,241,41}, paper); text(g, pr.presetName(pr.currentPreset()), {62,195,180,41}, 18, juce::Justification::centredLeft); noteIcon(g, 48, 214, 20);
-    Path tri; tri.addTriangle(244, 210, 262, 210, 253, 222); g.setColour(ink); g.fillPath(tri);
-    box(g, {30,248,242,198}, paper);
+    patch(g, 140, 216, 160, 26, {}, 18);
+    text(g, pr.presetName(pr.currentPreset()), {66,203,164,26}, 18, juce::Justification::centredLeft);
+    g.setColour(paper); g.fillRect(33.f, 251.f, 236.f, 192.f);
     for (int row = 0; row < 5; ++row) {
       const int i = first + row; if (i >= pr.numPresets()) break;
       const float y = 252 + row * 37.f;
@@ -270,25 +370,44 @@ private:
       noteIcon(g, 48, y + 18, 20); text(g, pr.presetName(i), {62,y,180,36}, 17, juce::Justification::centredLeft);
       if (pr.isFavourite(pr.presetName(i))) heart(g, 254, y + 18, 14, true);
     }
-    box(g, {35,460,60,55}, paper); box(g, {50,472,30,31}, lilac, 2); g.setColour(ink); g.drawRect(56.f, 472.f, 18.f, 11.f, 2.f); g.drawRect(55.f, 489.f, 20.f, 14.f, 2.f);
-    box(g, {113,460,60,55}, confirmTicks > 0 ? pink : paper); box(g, {131,477,24,28}, paper, 3); g.drawLine(127, 474, 159, 474, 3); g.drawLine(138, 469, 148, 469, 3);
-    Path ring; ring.addEllipse(193, 460, 55, 55); sketch(g, ring);
-    Path arc; arc.addCentredArc(220.5f, 487.5f, 13, 13, 0, .6f, 2.7f, true); arc.addCentredArc(220.5f, 487.5f, 13, 13, 0, 3.7f, 5.9f, true); sketch(g, arc, 3);
+    if (confirmTicks > 0) { g.setColour(pink.withAlpha(.5f)); g.fillRoundedRectangle(113, 460, 60, 55, 8); }
   }
-  void drawScene(Graphics& g) {
-    auto cloud = [&](float x, float y, Colour c) { Path p; p.addEllipse(x, y + 15, 60, 35); p.addEllipse(x + 25, y, 55, 45); p.addEllipse(x + 55, y + 14, 55, 36); g.setColour(c); g.strokePath(p, juce::PathStrokeType(2)); };
-    cloud(305, 175, Colour(0xffa98fd0)); cloud(718, 180, Colour(0xffe58a9e));
-    juce::Random rnd(3); g.setColour(sky);
-    for (int i = 0; i < 60; ++i) { const float x = 330 + rnd.nextFloat() * 450; g.drawLine(x, 430 + rnd.nextFloat() * 30, x + 40, 425 + rnd.nextFloat() * 30, 1.5f); }
-    cat(g, 470, 240, 1.f, anim(), t, press);
-    if (press > 0 || anim() == 1) { noteIcon(g, 645, 185 + std::sin(t * 4) * 8, 46); noteIcon(g, 690, 235 + std::cos(t * 3) * 8, 26); }
-    if (anim() == 3) text(g, "z z Z", {590,170,120,40}, 30);
-    {
-      Graphics::ScopedSaveState save(g); g.addTransform(pianoT());
-      Path body; body.addRoundedRectangle(-10, -28, 220, 112, 8); crayon(g, body, pink, Colour(0xffe58a9e)); sketch(g, body);
-      for (int i = 0; i < 10; ++i) { box(g, {i * 20.f, 14, 20, 62}, playing == whiteNote(i) ? lemon : paper, 2); }
-      for (int i = 0; i < 9; ++i) if (hasBlack(i)) { g.setColour(playing == whiteNote(i) + 1 ? Colour(0xffa98fd0) : ink); g.fillRect(i * 20.f + 13, 14.f, 13.f, 38.f); }
+  int pianoNote(Pt m) const {  // la cara visible mas cercana bajo el raton
+    for (auto it = faces.rbegin(); it != faces.rend(); ++it) {
+      Path p = facePath(*it);
+      if (p.contains(m)) return it->key;
     }
+    return -1;
+  }
+  static Path facePath(const cat3d::Face& f) {
+    Path p; p.startNewSubPath(f.x[0], f.y[0]);
+    for (int i = 1; i < 4; ++i) p.lineTo(f.x[i], f.y[i]);
+    p.closeSubPath(); return p;
+  }
+  static R stage() { return { 288, 134, 566, 340 }; }
+  void drawScene(Graphics& g) {
+    g.setColour(paper); g.fillRect(stage());
+    juce::Random rnd(3); g.setColour(sky);
+    for (int i = 0; i < 80; ++i) { const float x = 345 + rnd.nextFloat() * 405, y = 415 + rnd.nextFloat() * 40; g.drawLine(x, y, x + 45, y - 7, 1.5f); }
+    if (dark) { g.setColour(Colour(0xff8d82ad)); g.fillEllipse(385, 140, 310, 310); }  // luna detras del gato
+    faces = cat3d::build(yaw, pitch, zoom, t, anim(), press, playing);
+    {
+      Graphics::ScopedSaveState save(g); g.reduceClipRegion(stage().toNearestInt());
+      for (auto& f : faces) {
+        const Path p = facePath(f); const Colour c(f.color);
+        g.setColour(c); g.fillPath(p);
+        g.setColour(f.edge ? ink.withAlpha(.7f) : c); g.strokePath(p, juce::PathStrokeType(f.edge ? 1.2f : .7f));
+      }
+    }
+    text(g, U("Arrastra para girar · rueda para acercar"), {300,452,540,18}, 13, juce::Justification::centred, ink.withAlpha(.5f));
+    if (animOn() && (pr.voices > 0 || anim() == 1))
+      for (int i = 0; i < 3; ++i) {
+        const float ph = std::fmod(t * .5f + i / 3.f, 1.f);
+        noteIcon(g, 690 + i * 28.f + std::sin(t * 3 + i) * 8, 290 - ph * 110, 18 + i * 4.f);
+      }
+    if (animOn() && anim() == 3) text(g, "z z Z", {330,150 + std::sin(t * 2) * 6,90,40}, 30);
+    if (animOn() && anim() == 2)
+      for (int i = 0; i < 3; ++i) heart(g, 330.f + i * 30, 230 - std::abs(std::sin(t * 4 + i)) * 40, 18, true);
     if (tab == 4) {
       for (int i = 0; i < 5; ++i) { g.setColour(pens[i]); g.fillEllipse(304.f + i * 36, 148, 24, 24); if (i == pen) { g.setColour(ink); g.drawEllipse(301.f + i * 36, 145, 30, 30, 2); } }
       button(g, {755,145,90,30}, "Borrar", false);
@@ -302,15 +421,6 @@ private:
       for (int i = 1; i + 1 < n.size(); i += 2) p.lineTo(n[i].getFloatValue() + .1f, n[i + 1].getFloatValue());
       g.setColour(pens[juce::jlimit(0, 4, n[0].getIntValue())]); g.strokePath(p, juce::PathStrokeType(4, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
-  }
-  static juce::AffineTransform pianoT() { return juce::AffineTransform::rotation(.33f).translated(578, 325); }
-  static int whiteNote(int i) { static const int s[] = {0,2,4,5,7,9,11,12,14,16}; return 60 + s[i]; }
-  static bool hasBlack(int i) { return i % 7 != 2 && i % 7 != 6; }
-  int pianoNote(Pt m) const {
-    float x = m.x, y = m.y; pianoT().inverted().transformPoint(x, y);
-    if (x < 0 || x >= 200 || y < 14 || y > 76) return -1;
-    for (int i = 0; i < 9; ++i) if (hasBlack(i) && y < 52 && x >= i * 20 + 13 && x < i * 20 + 26) return whiteNote(i) + 1;
-    return whiteNote((int)(x / 20));
   }
   void drawEngine(Graphics& g) {
     box(g, {292,140,560,330}, mint.withAlpha(.25f));
@@ -328,65 +438,53 @@ private:
     for (int i = 0; i < 4; ++i) button(g, {340.f + i * 118, 350, 112, 40}, dtimes[i], i == (int)pr.get(nos::dtime));
   }
   void drawKnob(Graphics& g, const Knob& k) {
-    const float v = pr.get(k.id);
-    const float norm = pr.param(k.id)->convertTo0to1(v), a = -2.35f + norm * 4.7f;
-    Path c; c.addEllipse(k.x - k.r, k.y - k.r, k.r * 2, k.r * 2); g.setColour(paper); g.fillPath(c); sketch(g, c);
-    g.setColour(ink); g.drawLine(k.x, k.y, k.x + std::sin(a) * k.r * .85f, k.y - std::cos(a) * k.r * .85f, 3);
-    text(g, U(k.label), {k.x - 70, k.y - k.r - 24, 140, 18}, k.r > 25 ? 17.f : 14.f);
-    text(g, k.id == nos::rhythm ? juce::String(rhythms[(int)v]) : juce::String((int)v) + "%", {k.x - 50, k.y + k.r + 2, 100, 18}, 15);
+    const float v = pr.get(k.id), a = -2.35f + pr.param(k.id)->convertTo0to1(v) * 4.7f;
+    const juce::String value = k.id == nos::rhythm ? juce::String(rhythms[(int)v]) : juce::String((int)v) + "%";
+    if (k.tab < 0) {
+      g.setColour(paper); g.fillEllipse(k.x - k.r + 4, k.y - k.r + 4, k.r * 2 - 8, k.r * 2 - 8);
+      if (k.id == nos::cutoff) patch(g, 957, 356, 46, 22, value, 17);
+      else if (k.id == nos::env) patch(g, 1209, 356, 46, 22, value, 17);
+      else if (k.id == nos::res) patch(g, k.x, 381, 50, 18, value, 17);
+      else if (k.r > 20) patch(g, k.id == nos::sustain ? 1167.f : k.x, 252, 54, 20, value, 17);
+      else patch(g, k.x, 509, 62, 18, value, 16);
+    } else {
+      Path c; c.addEllipse(k.x - k.r, k.y - k.r, k.r * 2, k.r * 2); g.setColour(paper); g.fillPath(c); sketch(g, c);
+      text(g, U(k.label), {k.x - 70, k.y - k.r - 24, 140, 18}, 17);
+      text(g, value, {k.x - 50, k.y + k.r + 2, 100, 18}, 15);
+    }
+    g.setColour(ink); g.drawLine(k.x, k.y, k.x + std::sin(a) * k.r * .8f, k.y - std::cos(a) * k.r * .8f, 3.5f);
   }
   void drawAnimation(Graphics& g) {
-    box(g, {296,478,545,172}, pink.withAlpha(.3f));
-    text(g, U("DIBUJAR / ANIMACIÓN"), {312,483,300,30}, 19, juce::Justification::centredLeft);
-    for (int i = 0; i < 4; ++i) {
-      box(g, {thumbX[i],518,103,87}, i == anim() ? lilac : paper);
-      cat(g, thumbX[i] + 52, 550, .32f, i, i == anim() ? t : .4f, 0);
+    g.setColour(Colour(0xff9b7fc4)); g.drawRoundedRectangle(thumbX[anim()] - 1, 517, 105, 89, 8, 4);
+    if (!animOn()) {
+      box(g, {773,547,53,28}, paper, 14); g.setColour(ink); g.drawEllipse(776, 550, 22, 22, 2);
+      patch(g, 792, 530, 44, 22, "OFF", 17);
     }
-    text(g, "z z", {690,522,50,20}, 15); noteIcon(g, 497, 535, 18);
-    for (int i = 0; i < 3; ++i) {
-      const float x = i == 0 ? 327.f : i == 1 ? 437.f : 552.f, d = i == 2 ? 1.f : -1.f;
-      box(g, {x,615,52,28}, paper);
-      g.setColour(ink); g.drawArrow({x + 26 - d * 13, 629, x + 26 + d * 13, 629}, 2.5f, 10, 9);
-    }
-    text(g, animOn() ? "ON" : "OFF", {770,518,58,24}, 17);
-    box(g, {773,547,53,28}, animOn() ? pink : paper, 14); g.setColour(paper); g.fillEllipse(animOn() ? 800.f : 776.f, 550, 22, 22); g.setColour(ink); g.drawEllipse(animOn() ? 800.f : 776.f, 550, 22, 22, 2);
-    box(g, {775,595,53,45}, tab == 4 ? pink : paper); g.setColour(ink); g.drawLine(790, 630, 813, 606, 6); g.drawLine(786, 634, 792, 628, 2);
+    if (tab == 4) { g.setColour(pink.withAlpha(.5f)); g.fillRoundedRectangle(775, 595, 53, 45, 8); }
   }
   void drawRight(Graphics& g) {
-    for (R r : { R(861,140,397,128), R(861,277,397,115), R(861,402,397,119), R(861,530,397,122) }) box(g, r, lilac.withAlpha(.18f));
-    const auto left = juce::Justification::centredLeft;
-    text(g, "SONIDO", {876,143,120,28}, 18, left);
-    text(g, "VOL " + juce::String((int)pr.get(nos::volume)), {1140,143,82,28}, 17); heart(g, 1232, 157, 18, true);
-    text(g, "FILTRO", {876,281,90,28}, 18, left); heart(g, 968, 296, 18, true);
-    text(g, "TIPO", {1110,281,70,18}, 14); text(g, pr.get(nos::ftype) > .5f ? "Paso Alto" : "Paso Bajo", {1105,299,80,18}, 14);
-    const bool hp = pr.get(nos::ftype) > .5f;
-    box(g, {1192,287,50,22}, hp ? pink : fur, 11); g.setColour(paper); g.fillEllipse(hp ? 1222.f : 1195.f, 289, 18, 18);
-    text(g, U("MODULACIÓN"), {874,406,170,28}, 18, left);
-    box(g, {1049,409,193,28}, paper); text(g, juce::String("LFO > ") + dests[(int)pr.get(nos::lfodest)], {1056,409,180,28}, 16, left);
-    Path wave; wave.startNewSubPath(872, 468);
-    const float ys[] = {468,455,490,436,498,448,478,462,468};
-    for (int i = 0; i < 9; ++i) wave.lineTo(872 + i * 9.f, ys[i]);
-    sketch(g, wave);
-    text(g, "EFECTOS", {874,533,150,24}, 18, left);
-    const int fx[] = {nos::reverb, nos::chorus, nos::delay}; const char* names[] = {"REVERB","CHORUS","RETARDO"}; const Colour cols[] = {lilac, mint, peach};
+    text(g, juce::String((int)pr.get(nos::volume)), {1140,145,48,24}, 16, juce::Justification::centredRight);
+    if (pr.get(nos::ftype) > .5f) {
+      patch(g, 1150, 309, 76, 18, "Paso Alto", 14);
+      box(g, {1192,287,50,22}, pink, 11); g.setColour(paper); g.fillEllipse(1222, 289, 18, 18);
+    }
+    patch(g, 1135, 423, 164, 19, juce::String("LFO > ") + dests[(int)pr.get(nos::lfodest)], 16);
+    const int fx[] = {nos::reverb, nos::chorus, nos::delay}; const Colour cols[] = {lilac, mint, peach};
     for (int i = 0; i < 3; ++i) {
       const float y = 569 + i * 30.f, v = pr.get(fx[i]);
-      text(g, names[i], {874,y - 12,90,24}, 15, left);
+      g.setColour(paper); g.fillRect(960.f, y - 11, 228.f, 22.f);
       box(g, {964,y - 6,218,12}, paper, 6); g.setColour(cols[i]); g.fillRoundedRectangle(965, y - 5, 216 * v / 100, 10, 5);
       Path dot; dot.addEllipse(964 + 218 * v / 100 - 9, y - 9, 18, 18); g.setColour(paper); g.fillPath(dot); sketch(g, dot);
-      text(g, juce::String((int)v) + "%", {1190,y - 12,60,24}, 15);
+      patch(g, 1215, y, 46, 20, juce::String((int)v) + "%", 16);
     }
   }
   void drawFooter(Graphics& g) {
-    g.setColour(ink); g.drawLine(8, 660, 1272, 660, 2);
-    for (float x : {168.f, 285.f, 990.f, 1190.f}) g.drawLine(x, 672, x, 702, 1.5f);
-    const auto left = juce::Justification::centredLeft;
-    text(g, "VOZ: " + juce::String(pr.voices.load()) + " / " + juce::String(nos::Synth::VOICES), {28,668,140,40}, 20, left);
-    text(g, pr.get(nos::mono) > .5f ? "MONO" : "POLY", {190,668,90,40}, 20);
-    text(g, "TONO: " + juce::MidiMessage::getMidiNoteName(pr.lastNote, true, true, 5), {305,668,180,40}, 20, left);
-    text(g, "FS: " + juce::String((int)pr.getSampleRate()) + " Hz", {820,668,170,40}, 20, left);
-    text(g, "BUF: " + juce::String(pr.blockSize.load()), {1030,668,150,40}, 20, left);
-    heart(g, 1230, 689, 30, pr.get(nos::chord) > .5f);
+    patch(g, 92, 688, 140, 28, "VOZ: " + juce::String(pr.voices.load()) + " / " + juce::String(nos::Synth::VOICES), 20);
+    patch(g, 232, 688, 70, 28, pr.get(nos::mono) > .5f ? "MONO" : "POLY", 20);
+    patch(g, 375, 688, 150, 28, "TONO: " + juce::MidiMessage::getMidiNoteName(pr.lastNote, true, true, 5), 20);
+    patch(g, 915, 688, 160, 28, "FS: " + juce::String((int)pr.getSampleRate()) + " Hz", 20);
+    patch(g, 1100, 688, 110, 28, "BUF: " + juce::String(pr.blockSize.load()), 20);
+    if (pr.get(nos::chord) > .5f) heart(g, 1225, 688, 34, true);
   }
 };
 
