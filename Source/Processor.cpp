@@ -20,6 +20,8 @@ NostalgiaProcessor::NostalgiaProcessor()
   for (int i = 0; i < nos::COUNT; ++i) raw[i] = state.getRawParameterValue(ids[i]);
   favourites.addLines(folder().getChildFile("favoritos.txt").loadFileAsString());
   scan();
+  melody.seed = (uint32_t)juce::Random::getSystemRandom().nextInt() | 1u;
+  melody.generate();
   loadPreset(0);
 }
 
@@ -36,14 +38,21 @@ void NostalgiaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   for (int i = 0; i < nos::COUNT; ++i) synth.p[i] = get(i);
   if (auto* head = getPlayHead())
     if (auto pos = head->getPosition())
+    {
       if (auto b = pos->getBpm()) synth.bpm = juce::jlimit(40.0, 300.0, *b);
+      if (pos->getIsPlaying()) if (auto q = pos->getPpqPosition()) if (*q >= 0) melPos = std::fmod(*q * 4.0, 64.0);
+    }
   if (panicRequest.exchange(false)) { synth.panic(); keys.reset(); }
   keys.processNextMidiBuffer(midi, 0, n, true);
 
   int done = 0;
   auto renderTo = [&](int end) {
-    if (end > done) synth.render(buffer.getWritePointer(0) + done, buffer.getWritePointer(1) + done, end - done);
-    done = juce::jmax(done, end);
+    while (done < end) {
+      const int len = juce::jmin(64, end - done);
+      melodyTick(len);
+      synth.render(buffer.getWritePointer(0) + done, buffer.getWritePointer(1) + done, len);
+      done += len;
+    }
   };
   for (const auto meta : midi) {
     renderTo(juce::jlimit(0, n, meta.samplePosition));
@@ -57,6 +66,27 @@ void NostalgiaProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
   }
   renderTo(n);
   voices = synth.active();
+}
+
+void NostalgiaProcessor::releaseMelody() {
+  for (int k = 200; k < 404; ++k) synth.noteOff(k);
+  lastStep = -1;
+}
+void NostalgiaProcessor::melodyTick(int samples) {
+  if (melFlush.exchange(false)) releaseMelody();
+  if (!melPlaying) { if (lastStep >= 0) releaseMelody(); melPos = 0; playStep = -1; return; }
+  const int step = (int)melPos % 64;
+  if (step != lastStep) {
+    const juce::SpinLock::ScopedTryLockType lock(melLock);
+    if (lock.isLocked()) {
+      lastStep = step; playStep = step;
+      const int n = (int)melody.notes.size();
+      for (int i = 0; i < n; ++i) if ((melody.notes[(size_t)i].step + melody.notes[(size_t)i].len) % 64 == step) synth.noteOff(200 + i);
+      if (step % 16 == 0) for (int k = 0; k < 3; ++k) { synth.noteOff(400 + k); if (melBacking) synth.noteOnRaw(400 + k, melody.chordPitch(step / 16, k), .3f); }
+      for (int i = 0; i < n; ++i) if (melody.notes[(size_t)i].step == step) { synth.noteOnRaw(200 + i, melody.pitch(melody.notes[(size_t)i].deg), .8f); lastNote = melody.pitch(melody.notes[(size_t)i].deg); }
+    }
+  }
+  melPos += samples * synth.bpm * 4.0 / (60.0 * getSampleRate());
 }
 
 juce::File NostalgiaProcessor::folder() const {
@@ -121,11 +151,18 @@ void NostalgiaProcessor::toggleFavourite(const juce::String& n) {
 }
 
 void NostalgiaProcessor::getStateInformation(juce::MemoryBlock& data) {
-  if (auto xml = state.copyState().createXml()) copyXmlToBinary(*xml, data);
+  auto tree = state.copyState();
+  { const juce::SpinLock::ScopedLockType lock(melLock); tree.setProperty("melody", juce::String(melody.save()), nullptr); }
+  if (auto xml = tree.createXml()) copyXmlToBinary(*xml, data);
 }
 void NostalgiaProcessor::setStateInformation(const void* data, int size) {
   if (auto xml = getXmlFromBinary(data, size))
-    if (xml->hasTagName(state.state.getType())) state.replaceState(juce::ValueTree::fromXml(*xml));
+    if (xml->hasTagName(state.state.getType())) {
+      state.replaceState(juce::ValueTree::fromXml(*xml));
+      const juce::SpinLock::ScopedLockType lock(melLock);
+      melody.load(state.state.getProperty("melody").toString().toStdString());
+      melFlush = true;
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new NostalgiaProcessor(); }

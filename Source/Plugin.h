@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Presets.h"
+#include "Melody.h"
 
 inline juce::String U(const char* s) { return juce::String::fromUTF8(s); }
 
@@ -41,6 +42,10 @@ public:
   bool isFavourite(const juce::String& n) const { return favourites.contains(n); }
   void toggleFavourite(const juce::String& n);
 
+  mel::Melody melody;           // protegido por melLock
+  juce::SpinLock melLock;
+  std::atomic<bool> melPlaying { false }, melBacking { true }, melFlush { false };
+  std::atomic<int> playStep { -1 };
   juce::AudioProcessorValueTreeState state;
   juce::MidiKeyboardState keys;
   std::atomic<int> voices { 0 }, lastNote { 60 }, blockSize { 512 };
@@ -53,4 +58,7 @@ private:
   juce::StringArray favourites;
   std::atomic<float>* raw[nos::COUNT];
   nos::Synth synth;
+  double melPos = 0; int lastStep = -1;
+  void releaseMelody();
+  void melodyTick(int samples);
 };

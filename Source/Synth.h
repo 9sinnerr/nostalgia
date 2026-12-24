@@ -7,7 +7,7 @@
 
 // id, nombre, min, max, paso, valor inicial
 #define NOS_PARAMS(X) \
- X(engine,"Motor",0,7,1,1) X(attack,"Ataque",0,100,1,5) X(decay,"Decaimiento",0,100,1,55) X(sustain,"Sosten",0,100,1,60) \
+ X(engine,"Motor",0,9,1,1) X(attack,"Ataque",0,100,1,5) X(decay,"Decaimiento",0,100,1,55) X(sustain,"Sosten",0,100,1,60) \
  X(release,"Relajacion",0,100,1,40) X(volume,"Volumen",0,100,1,70) X(cutoff,"Corte",0,100,1,70) X(res,"Resonancia",0,100,1,20) \
  X(env,"Envolvente filtro",0,100,1,20) X(ftype,"Tipo filtro",0,1,1,0) X(lfodest,"Destino LFO",0,3,1,0) X(depth,"Profundidad",0,100,1,20) \
  X(speed,"Velocidad",0,100,1,35) X(rhythm,"Ritmo",0,5,1,0) X(reverb,"Reverb",0,100,1,35) X(chorus,"Chorus",0,100,1,20) \
@@ -68,6 +68,7 @@ public:
       for (int off : {0, minor ? 3 : 4, 7, minor ? 10 : 11}) start(key, snap(n + off), vel * .7f);
     } else start(key, n, vel);
   }
+  void noteOnRaw(int key, int note, float vel) { start(key, note, vel); }
   void noteOff(int key) { for (auto& v : voices) if (v.on && v.key == key && v.held) { v.held = false; if (sustainPedal) v.pedal = true; else v.stage = 2; } }
   void pedal(bool down) { sustainPedal = down; if (!down) for (auto& v : voices) if (v.pedal) { v.pedal = false; v.stage = 2; } }
   void bend(float semis) { bendRatio = std::pow(2.f, semis / 12.f); }
@@ -186,6 +187,8 @@ private:
       case 5: { const float a = adv(0, 1 + .004f * sine(adv(1, 5.f / std::max(f, 1.f))));
                 v.klp += (rnd() - v.klp) * std::min(1.f, inc * 6.f); return (1 - 4 * std::abs(a - .5f)) * .7f + v.klp * tm * .8f; }
       case 6: { const float a = adv(0, 1), b = adv(1, 1 + dt), w = .5f - tm * .38f; return ((a < w ? .3f : -.3f) + (b < w ? .2f : -.2f)) - (w - .5f) * -.5f; }
+      case 8: { v.ph[0] = wrap(v.ph[0] + inc * .25f * (1.f + 3.f * std::exp(-v.t * 35.f))); const float d = 1.f + tm * 6.f; return std::tanh(std::sin(TAU * v.ph[0]) * d) / std::tanh(d) * 1.3f; }
+      case 9: { const float m = adv(1, 2.f + dt), c = adv(0, 1), q = adv(2, 1 + dt * 2); return .7f * sine(c + (.05f + tm * .3f) * std::exp(-v.t * 9.f) * sine(m)) + (q < .5f ? .18f : -.18f) * std::exp(-v.t * 4.f); }
       default: { const float a = adv(0, 1), b = adv(1, 1 + dt + .002f), c = adv(2, 1 - dt - .002f); float s = 0;
                  for (int h = 1; h <= 6; ++h) { const float d = (h * f - (500.f + tm * 700.f)) / 300.f; const float amp = (h == 1 ? .5f : 0.f) + std::exp(-d * d) / std::sqrt((float)h);
                    s += amp * (sine(h * a) + sine(h * b) + sine(h * c)); }
