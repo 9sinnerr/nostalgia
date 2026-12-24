@@ -1,7 +1,7 @@
 // Interfaz dibujada a mano. Todo se expresa en un lienzo de 1280 x 720.
 #include "Plugin.h"
 #include "BinaryData.h"
-#include "Cat3D.h"
+#include "Raster.h"
 using juce::Colour; using juce::Path; using juce::Graphics;
 using R = juce::Rectangle<float>; using Pt = juce::Point<float>;
 
@@ -10,7 +10,7 @@ Colour ink(0xff1d1a1c), paper(0xfffdfaf6), lilac(0xffd9c8ec), peach(0xfff9cfa3),
   lemon(0xfffbe9a0), pink(0xfff6bcc8), sky(0xff9dbbe0), fur(0xff2b282c);
 const char* tabNames[] = {"Presets", "Sonido", "Motor", "FX", "Dibujar"};
 const R tabR[] = {{10,75,256,53},{266,75,247,53},{513,75,247,53},{760,75,239,53},{999,75,271,53}};
-const char* engines[] = {"Teclado","Piano eléc.","Nube","Campana","Cuerda","Flauta","8 bits","Coro","808","Plugg"};
+const char* engines[] = {"Teclado","Piano eléc.","Nube","Campana","Cuerda","Flauta","8 bits","Coro","808","Plugg","Voz","Vocoder"};
 const char* rhythms[] = {"Libre","1/1","1/2","1/4","1/8","1/16"};
 const char* dests[] = {"Filtro","Tono","Volumen","Paneo"};
 const char* scales[] = {"Libre","Mayor","Menor","Pentatónica"};
@@ -99,6 +99,7 @@ public:
   explicit NostalgiaEditor(NostalgiaProcessor& proc) : AudioProcessorEditor(proc), pr(proc) {
     look.setDefaultSansSerifTypeface(typeface());
     setLookAndFeel(&look);
+    setOpaque(true);
     setResizable(true, true);
     setResizeLimits(640, 360, 1920, 1080);
     getConstrainer()->setFixedAspectRatio(16.0 / 9.0);
@@ -110,6 +111,18 @@ public:
 
   void paint(Graphics& g) override {
     useColours(dark);
+    ps = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const int w = juce::roundToInt(getWidth() * ps), h = juce::roundToInt(getHeight() * ps);
+    if (dirty || base.getWidth() != w || base.getHeight() != h) {
+      base = juce::Image(juce::Image::RGB, w, h, true);
+      Graphics bg(base); bg.addTransform(juce::AffineTransform::scale(ps)); paintBase(bg); dirty = false;
+    }
+    g.drawImage(base, getLocalBounds().toFloat());
+    g.addTransform(juce::AffineTransform::scale(scale()));
+    if (tab == 0) drawCat(g);
+    else if (tab == 5 && pr.playStep >= 0) { g.setColour(Colour(0xffe2607e)); g.fillRect(296 + pr.playStep * 8.625f, 184.f, 3.f, 240.f); }
+  }
+  void paintBase(Graphics& g) {
     if (!wallpaper.isValid()) { g.addTransform(juce::AffineTransform::scale(scale())); drawUI(g); return; }
     // con imagen propia: la interfaz va encima y el color "papel" se vuelve translucido
     juce::Image layer(juce::Image::ARGB, getWidth(), getHeight(), true, juce::SoftwareImageType());
@@ -157,12 +170,12 @@ public:
   void mouseDown(const juce::MouseEvent& e) override {
     const Pt m = e.position / scale(); const float x = m.x, y = m.y;
     auto hit = [&](float a, float b, float w, float h) { return R(a, b, w, h).contains(m); };
-    for (int i = 0; i < 5; ++i) if (tabR[i].contains(m)) { tab = i; repaint(); return; }
-    if (hit(560,22,170,42)) { tab = 5; repaint(); return; }
-    if (!folded && hit(798,480,40,30)) { folded = true; repaint(); return; }
-    if (folded && hit(296, big() ? 616.f : 478.f, 545, 34)) { folded = false; repaint(); return; }
+    for (int i = 0; i < 5; ++i) if (tabR[i].contains(m)) { tab = i; refresh(); return; }
+    if (hit(560,22,170,42)) { tab = 5; refresh(); return; }
+    if (!folded && hit(798,480,40,30)) { folded = true; refresh(); return; }
+    if (folded && hit(296, big() ? 616.f : 478.f, 545, 34)) { folded = false; refresh(); return; }
     if (folded && hit(296,516,545,135) && !big()) return;
-    if (tab == 5 && hit(288,134,566,340)) { melodyDown(m, e.mods.isPopupMenu()); repaint(); return; }
+    if (tab == 5 && hit(288,134,566,340)) { melodyDown(m, e.mods.isPopupMenu()); refresh(); return; }
     if (hit(880,22,120,42)) themeMenu();
     else if (hit(770,20,45,45)) pr.toggleFavourite(pr.presetName(pr.currentPreset()));
     else if (hit(1155,25,40,35)) setSize(getWidth() > 800 ? 704 : 1152, getWidth() > 800 ? 396 : 648);
@@ -203,7 +216,7 @@ public:
     else if (tab == 0 && pianoNote(m) >= 0) { playing = pianoNote(m); pr.keys.noteOn(1, playing, .8f); }
     else if (tab == 0 && stage().contains(m)) { orbiting = true; last = m; }
     else for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) { startDrag(k.id, y); break; }
-    repaint();
+    refresh();
   }
 
   void mouseDrag(const juce::MouseEvent& e) override {
@@ -220,7 +233,8 @@ public:
       p->setValueNotifyingHost(p->convertTo0to1(range.snapToLegalValue(juce::jlimit(range.start, range.end, dragStart + (dragY - m.y) / 150.f * (range.end - range.start)))));
     }
     else if (playing >= 0) { const int n = pianoNote(m); if (n >= 0 && n != playing) { pr.keys.noteOff(1, playing, 0); playing = n; pr.keys.noteOn(1, n, .8f); } }
-    repaint();
+    if (orbiting) repaintStage();
+    else refresh();
   }
   void mouseUp(const juce::MouseEvent&) override { release(); }
   void mouseDoubleClick(const juce::MouseEvent& e) override {
@@ -235,7 +249,7 @@ public:
     if (R(20,145,263,300).contains(m)) first = juce::jlimit(0, pr.numPresets() - 5, first - dir);
     for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8)
       pr.set(k.id, pr.get(k.id) + dir * (k.id == nos::rhythm ? 1.f : 3.f));
-    repaint();
+    refresh();
   }
 
 private:
@@ -263,7 +277,7 @@ private:
         if (!skip) data.setPixelColour(x, y, night(data.getPixelColour(x, y)));
       }
   }
-  void saveTheme() { themeFolder().getChildFile("tema.txt").replaceWithText(juce::String(dark ? 1 : 0) + " " + juce::String(strength)); repaint(); }
+  void saveTheme() { themeFolder().getChildFile("tema.txt").replaceWithText(juce::String(dark ? 1 : 0) + " " + juce::String(strength)); refresh(); }
   void themeMenu() {
     juce::PopupMenu menu;
     menu.addItem(1, "Claro", true, !dark); menu.addItem(2, "Oscuro", true, dark);
@@ -292,10 +306,13 @@ private:
       const auto img = juce::ImageFileFormat::loadFrom(file);
       if (!img.isValid()) { safe->say("No pude abrir esa imagen"); return; }
       file.copyFileTo(themeFolder().getChildFile("fondo_usuario"));
-      safe->wallpaper = img; safe->repaint();
+      safe->wallpaper = img; safe->refresh();
     });
   }
   std::vector<cat3d::Face> faces;
+  std::vector<uint32_t> ss;
+  juce::Image base, catImage;
+  bool dirty = true, fresh = false, moved = false; int tick = 0, footer = 0, shownStep = -1; float ps = 1; double signature = 0;
   bool folded = false, midiArmed = false; int dragNote = -1, grab = 0;
   float yaw = .12f, pitch = .46f, zoom = 1.38f; bool orbiting = false; Pt last;
   const juce::Image art = juce::ImageCache::getFromMemory(BinaryData::fondo_png, BinaryData::fondo_pngSize);
@@ -313,6 +330,9 @@ private:
   void startDrag(int id, float y) { dragId = id; dragY = y; dragStart = pr.get(id); pr.param(id)->beginChangeGesture(); }
   void slide(float x) { pr.set(dragId, juce::jlimit(0.f, 100.f, (x - 964) / 218.f * 100.f)); }
   void release() {
+    if (dragNote >= 0 && !fresh && !moved && dragNote < (int)pr.melody.notes.size())  // clic sin arrastrar: quitar
+      editMelody([&] { pr.melody.notes.erase(pr.melody.notes.begin() + dragNote); });
+    dragNote = -1;
     if (dragId >= 0) pr.param(dragId)->endChangeGesture();
     if (playing >= 0) pr.keys.noteOff(1, playing, 0);
     if (drawing) pr.state.state.setProperty("draw", pr.state.state.getProperty("draw").toString() + stroke + ";", nullptr);
@@ -322,6 +342,8 @@ private:
   void addPoint(Pt m) {
     if (stroke.length() < 4000) stroke << " " << juce::roundToInt(juce::jlimit(294.f, 850.f, m.x)) << " " << juce::roundToInt(juce::jlimit(182.f, 468.f, m.y));
   }
+  void refresh() { dirty = true; repaint(); }
+  void repaintStage() { repaint((stage() * scale()).getSmallestIntegerContainer()); }
   void timerCallback() override {
     if (animOn()) t += 1.f / 30.f;
     press = pr.voices > 0 && animOn() ? 1.f : 0.f;
@@ -330,12 +352,18 @@ private:
     const int cur = pr.currentPreset();
     if (cur != lastPreset) { lastPreset = cur; if (cur < first || cur > first + 4) first = juce::jlimit(0, pr.numPresets() - 5, cur); }
     first = juce::jlimit(0, pr.numPresets() - 5, first);
-    repaint();
+    double sig = cur + 1000.0 * (toastTicks > 0) + 2000.0 * (confirmTicks > 0) + 4000.0 * anim() + 16000.0 * animOn() + 32000.0 * pr.melPlaying;
+    for (int i = 0; i < nos::COUNT; ++i) sig = sig * 1.0001 + pr.get(i);
+    if (++tick % 8 == 0) footer = pr.voices * 1000 + pr.lastNote;
+    sig += footer * 7.0;
+    if (sig != signature) { signature = sig; refresh(); return; }
+    if (tab == 0 && animOn() && (pr.voices > 0 || anim() != 0 || tick % 2 == 0)) repaintStage();
+    else if (tab == 5 && pr.playStep != shownStep) { shownStep = pr.playStep; repaint((roll() * scale()).getSmallestIntegerContainer()); }
   }
 
   void presetMenu() {
     juce::PopupMenu menu;
-    for (const char* cat : {"Ambient", "R&B", "Nostalgia", "Experimental", "Plugg", "PluggNB", "Rage", "Bleood", "808 y Bajos"}) {
+    for (const char* cat : {"Ambient", "R&B", "Nostalgia", "Experimental", "Plugg", "PluggNB", "Rage", "Bleood", "808 y Bajos", "Vocal", "Vintage"}) {
       juce::PopupMenu sub;
       for (int i = 0; i < nos::numFactory; ++i) if (juce::String(nos::factory[i].cat) == cat) sub.addItem(i + 1, pr.presetName(i), true, i == pr.currentPreset());
       menu.addSubMenu(cat, sub);
@@ -357,9 +385,9 @@ private:
     menu.showMenuAsync(juce::PopupMenu::Options().withParentComponent(this), [safe, id](int r) { if (safe != nullptr && r > 0) safe->pr.set(id, (float)(r - 1)); });
   }
 
-  static R engineR(int i) { return { 310.f + (i % 5) * 106.f, 178.f + (i / 5) * 52.f, 98, 42 }; }
+  static R engineR(int i) { return { 308.f + (i % 6) * 89.f, 178.f + (i / 6) * 52.f, 85, 42 }; }
   bool engineClick(Pt m) {
-    for (int i = 0; i < 10; ++i) if (engineR(i).contains(m)) { pr.set(nos::engine, (float)i); return true; }
+    for (int i = 0; i < 12; ++i) if (engineR(i).contains(m)) { pr.set(nos::engine, (float)i); return true; }
     for (int i = 0; i < 4; ++i) if (R(310.f + i * 132, 315, 124, 36).contains(m)) { pr.set(nos::scale, (float)i); return true; }
     if (R(310,385,160,42).contains(m)) toggle(nos::chord);
     else if (R(490,385,160,42).contains(m)) toggle(nos::mono);
@@ -407,20 +435,28 @@ private:
   }
   bool big() const { return folded && tab == 0; }
   R stage() const { return { 288, 134, 566, big() ? 476.f : 340.f }; }
-  void drawScene(Graphics& g) {
+  float down() const { return big() ? 70.f : 0.f; }
+  void drawScene(Graphics& g) {  // parte fija del escenario
     g.setColour(paper); g.fillRect(stage());
-    const float down = big() ? 70.f : 0.f;
     juce::Random rnd(3); g.setColour(sky);
-    for (int i = 0; i < 80; ++i) { const float x = 345 + rnd.nextFloat() * 405, y = 415 + down * 2 + rnd.nextFloat() * 36; g.drawLine(x, y, x + 45, y - 7, 1.5f); }
-    if (dark) { g.setColour(Colour(0xff8d82ad)); g.fillEllipse(385, 140 + down, 310, 310); }
+    for (int i = 0; i < 80; ++i) { const float x = 345 + rnd.nextFloat() * 405, y = 415 + down() * 2 + rnd.nextFloat() * 36; g.drawLine(x, y, x + 45, y - 7, 1.5f); }
+    if (dark) { g.setColour(Colour(0xff8d82ad)); g.fillEllipse(385, 140 + down(), 310, 310); }
+  }
+  void drawCat(Graphics& g) {
     faces = cat3d::build(yaw, pitch, zoom * (big() ? 1.3f : 1.f), t, anim(), press, playing);
-    Graphics::ScopedSaveState save(g); g.reduceClipRegion(stage().toNearestInt());
-    for (auto& f : faces) {
-      for (float& y : f.y) y += down;
-      const Path p = facePath(f); const Colour c(f.color);
-      g.setColour(c); g.fillPath(p);
-      g.setColour(f.edge ? Colour(0xb0201a1e) : c); g.strokePath(p, juce::PathStrokeType(f.edge ? 1.2f : .6f));
+    for (auto& f : faces) for (float& y : f.y) y += down();
+    const R st = stage();
+    const float k = juce::jmin(1.5f, scale() * ps);
+    const int w = juce::roundToInt(st.getWidth() * k), h = juce::roundToInt(st.getHeight() * k);
+    ss.resize((size_t)w * h * 4);
+    raster::scene(ss.data(), w * 2, h * 2, faces, st.getX(), st.getY(), k * 2);
+    if (catImage.getWidth() != w || catImage.getHeight() != h) catImage = juce::Image(juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+    {
+      juce::Image::BitmapData data(catImage, juce::Image::BitmapData::writeOnly);
+      for (int y = 0; y < h; ++y)
+        raster::half(ss.data() + (size_t)y * 4 * w, ss.data() + (size_t)(y * 2 + 1) * 2 * w, reinterpret_cast<uint32_t*>(data.getLinePointer(y)), w);
     }
+    g.drawImage(catImage, st);
     if (animOn() && (pr.voices > 0 || anim() == 1))
       for (int i = 0; i < 5; ++i) {
         const float ph = std::fmod(t * .45f + i / 5.f, 1.f);
@@ -428,7 +464,7 @@ private:
       }
     if (animOn() && anim() == 3) for (int i = 0; i < 3; ++i) {
       const float ph = std::fmod(t * .3f + i / 3.f, 1.f);
-      text(g, "z", {560 + ph * 70, 220 - ph * 80 + down, 40, 40}, 18 + ph * 22);
+      text(g, "z", {560 + ph * 70, 220 - ph * 80 + down(), 40, 40}, 18 + ph * 22);
     }
     if (animOn() && anim() == 2) for (int i = 0; i < 6; ++i)
       heart(g, 330.f + i * 95, 260 - std::fmod(t * 60 + i * 37, 110.f), 16, true);
@@ -456,7 +492,7 @@ private:
   // ---- melodias: rejilla de 64 pasos x 15 notas ----
   static R roll() { return { 296, 184, 552, 240 }; }
   static R noteR(const mel::Note& n) { return { 296 + n.step * 8.625f, 184 + (14 - n.deg) * 16.f, n.len * 8.625f - 1, 15 }; }
-  static R foot(int i) { return { 296.f + i * 111, 430, 107, 36 }; }
+  static R foot(int i) { return { 296.f + i * 92.5f, 430, 89, 36 }; }
   void drawMelody(Graphics& g) {
     g.setColour(paper); g.fillRect(288.f, 134.f, 566.f, 340.f);
     auto& m = pr.melody;
@@ -466,13 +502,13 @@ private:
     for (int d = 0; d <= 14; ++d) { g.setColour(d % 7 == 0 ? lilac.withAlpha(.6f) : lilac.withAlpha(d % 2 ? .12f : .25f)); g.fillRect(296.f, 184 + (14 - d) * 16.f, 552.f, 15.f); }
     g.setColour(ink.withAlpha(.3f)); for (int s = 0; s <= 64; s += 4) g.drawLine(296 + s * 8.625f, 184, 296 + s * 8.625f, 424, s % 16 == 0 ? 2.f : .6f);
     for (auto& n : m.notes) { g.setColour(pink); g.fillRoundedRectangle(noteR(n), 4); g.setColour(ink); g.drawRoundedRectangle(noteR(n), 4, 1.4f); }
-    if (pr.playStep >= 0) { g.setColour(Colour(0xffe2607e)); g.fillRect(296 + pr.playStep * 8.625f, 184.f, 3.f, 240.f); }
     static const char* const roots[] = {"Do","Do#","Re","Re#","Mi","Fa","Fa#","Sol","Sol#","La","La#","Si"};
     button(g, foot(0), pr.melPlaying ? "Parar" : "Tocar", pr.melPlaying.load());
     button(g, foot(1), pr.melBacking ? U("Acordes sí") : U("Acordes no"), pr.melBacking.load());
     button(g, foot(2), juce::String("Tono ") + roots[m.root], false);
     button(g, foot(3), m.minor ? "Menor" : "Mayor", false);
-    button(g, foot(4), "Arrastrar MIDI", false);
+    button(g, foot(4), "Vaciar", false);
+    button(g, foot(5), "MIDI >", false);
   }
   void melodyDown(Pt m, bool right) {
     auto& md = pr.melody;
@@ -483,12 +519,15 @@ private:
     else if (foot(1).contains(m)) pr.melBacking = !pr.melBacking;
     else if (foot(2).contains(m)) editMelody([&] { md.root = (md.root + 1) % 12; });
     else if (foot(3).contains(m)) editMelody([&] { md.minor = !md.minor; });
-    else if (foot(4).contains(m)) midiArmed = true;
+    else if (foot(4).contains(m)) editMelody([&] { md.notes.clear(); });
+    else if (foot(5).contains(m)) midiArmed = true;
     else if (roll().contains(m)) {
       int hitNote = -1;
       for (int i = 0; i < (int)md.notes.size(); ++i) if (noteR(md.notes[(size_t)i]).contains(m)) hitNote = i;
       if (right) { if (hitNote >= 0) editMelody([&] { md.notes.erase(md.notes.begin() + hitNote); }); return; }
+      fresh = false; moved = false;
       if (hitNote < 0 && md.notes.size() < 190) {
+        fresh = true;
         editMelody([&] { md.notes.push_back({ juce::jlimit(0, 63, (int)((m.x - 296) / 8.625f)), 2, juce::jlimit(0, 14, 14 - (int)((m.y - 184) / 16)) }); });
         hitNote = (int)md.notes.size() - 1;
       }
@@ -500,11 +539,11 @@ private:
     if (dragNote < 0 || dragNote >= (int)pr.melody.notes.size()) return;
     const int step = juce::jlimit(0, 63, (int)((m.x - 296) / 8.625f) - grab), deg = juce::jlimit(0, 14, 14 - (int)std::floor((m.y - 184) / 16));
     auto& n = pr.melody.notes[(size_t)dragNote];
-    if (n.step != step || n.deg != deg) editMelody([&] { n.step = step; n.deg = deg; });
+    if (n.step != step || n.deg != deg) moved = true, editMelody([&] { n.step = step; n.deg = deg; });
   }
   template <typename Fn> void editMelody(Fn fn) {
     { const juce::SpinLock::ScopedLockType lock(pr.melLock); fn(); }
-    pr.melFlush = true; repaint();
+    pr.melFlush = true; refresh();
   }
   void chordMenu(int bar) {
     juce::PopupMenu menu; const int old = pr.melody.chord[bar];
@@ -540,7 +579,7 @@ private:
   void drawEngine(Graphics& g) {
     box(g, {292,140,560,330}, mint.withAlpha(.25f));
     text(g, "Motor de sonido", {310,145,300,30}, 19, juce::Justification::centredLeft);
-    for (int i = 0; i < 10; ++i) button(g, engineR(i), U(engines[i]), i == (int)pr.get(nos::engine));
+    for (int i = 0; i < 12; ++i) button(g, engineR(i), U(engines[i]), i == (int)pr.get(nos::engine));
     text(g, "Escala (en Do)", {310,282,300,30}, 19, juce::Justification::centredLeft);
     for (int i = 0; i < 4; ++i) button(g, {310.f + i * 132, 315, 124, 36}, U(scales[i]), i == (int)pr.get(nos::scale));
     button(g, {310,385,160,42}, "Acordes", pr.get(nos::chord) > .5f);

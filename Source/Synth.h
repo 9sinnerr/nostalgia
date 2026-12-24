@@ -7,7 +7,7 @@
 
 // id, nombre, min, max, paso, valor inicial
 #define NOS_PARAMS(X) \
- X(engine,"Motor",0,9,1,1) X(attack,"Ataque",0,100,1,5) X(decay,"Decaimiento",0,100,1,55) X(sustain,"Sosten",0,100,1,60) \
+ X(engine,"Motor",0,11,1,1) X(attack,"Ataque",0,100,1,5) X(decay,"Decaimiento",0,100,1,55) X(sustain,"Sosten",0,100,1,60) \
  X(release,"Relajacion",0,100,1,40) X(volume,"Volumen",0,100,1,70) X(cutoff,"Corte",0,100,1,70) X(res,"Resonancia",0,100,1,20) \
  X(env,"Envolvente filtro",0,100,1,20) X(ftype,"Tipo filtro",0,1,1,0) X(lfodest,"Destino LFO",0,3,1,0) X(depth,"Profundidad",0,100,1,20) \
  X(speed,"Velocidad",0,100,1,35) X(rhythm,"Ritmo",0,5,1,0) X(reverb,"Reverb",0,100,1,35) X(chorus,"Chorus",0,100,1,20) \
@@ -36,6 +36,7 @@ struct Line {  // retardo con lectura interpolada
 struct Voice {
   bool on = false, held = false, pedal = false; int key = -1, note = 60, stage = 0; uint32_t age = 0;
   float vel = 0, env = 0, fenv = 0, freq = 440, target = 440, ph[4] = {0,0,0,0}, ic1 = 0, ic2 = 0, t = 0, pan = 0;
+  float z1[3] = {0,0,0}, z2[3] = {0,0,0};
   std::vector<float> ks; int ki = 0; float klp = 0;
 };
 
@@ -159,7 +160,7 @@ private:
     const bool was = v->on;
     v->on = v->held = true; v->pedal = false; v->key = key; v->note = note; v->vel = .25f + .75f * vel; v->stage = 0; v->age = ++clock;
     v->target = f; v->freq = (p[glide] > 0 && lastFreq > 0) ? lastFreq : f; lastFreq = f;
-    if (!was) { v->env = 0; v->ic1 = v->ic2 = 0; for (float& x : v->ph) x = 0; }
+    if (!was) { v->env = 0; v->ic1 = v->ic2 = 0; for (float& x : v->ph) x = 0; for (int i = 0; i < 3; ++i) v->z1[i] = v->z2[i] = 0; }
     v->fenv = 1; v->t = 0; v->pan = rnd() * .3f;
     if ((int)p[engine] == 4) {  // cuerda pulsada
       const int n = std::clamp((int)(sr / f), 2, (int)v->ks.size() - 1);
@@ -189,6 +190,23 @@ private:
       case 6: { const float a = adv(0, 1), b = adv(1, 1 + dt), w = .5f - tm * .38f; return ((a < w ? .3f : -.3f) + (b < w ? .2f : -.2f)) - (w - .5f) * -.5f; }
       case 8: { v.ph[0] = wrap(v.ph[0] + inc * .25f * (1.f + 3.f * std::exp(-v.t * 35.f))); const float d = 1.f + tm * 6.f; return std::tanh(std::sin(TAU * v.ph[0]) * d) / std::tanh(d) * 1.3f; }
       case 9: { const float m = adv(1, 2.f + dt), c = adv(0, 1), q = adv(2, 1 + dt * 2); return .7f * sine(c + (.05f + tm * .3f) * std::exp(-v.t * 9.f) * sine(m)) + (q < .5f ? .18f : -.18f) * std::exp(-v.t * 4.f); }
+      case 10: case 11: {  // voz y vocoder: sierra filtrada por tres formantes
+        static const float vow[5][3] = {{800,1150,2900},{400,1600,2700},{300,2200,3000},{450,800,2830},{325,700,2530}};
+        const bool talk = (int)p[engine] == 11;
+        const float vib = 1.f + .006f * sine(adv(2, 5.2f / std::max(f, 1.f)));
+        float src = (2.f * adv(0, vib) - 1.f) + (2.f * adv(1, vib * (1.f + dt)) - 1.f);
+        if (talk) src = src * .6f + (v.ph[0] < .5f ? .7f : -.7f) + rnd() * .08f;
+        const float pos = talk ? std::fmod(v.t * (2.f + tm * 6.f), 5.f) : tm * 3.999f;
+        const int i0 = (int)pos % 5, i1 = (i0 + 1) % 5; const float fr = pos - std::floor(pos);
+        float out = 0;
+        for (int k = 0; k < 3; ++k) {
+          const float fc = vow[i0][k] + (vow[i1][k] - vow[i0][k]) * fr, g = std::tan(3.14159265f * fc / sr), q = talk ? .07f : .11f;
+          const float a1 = 1.f / (1.f + g * (g + q)), v3 = src - v.z2[k], v1 = a1 * v.z1[k] + g * a1 * v3, v2 = v.z2[k] + g * v1;
+          v.z1[k] = 2 * v1 - v.z1[k]; v.z2[k] = 2 * v2 - v.z2[k];
+          out += q * v1 * (k == 0 ? 1.f : k == 1 ? .7f : .35f);
+        }
+        return out * 1.3f;
+      }
       default: { const float a = adv(0, 1), b = adv(1, 1 + dt + .002f), c = adv(2, 1 - dt - .002f); float s = 0;
                  for (int h = 1; h <= 6; ++h) { const float d = (h * f - (500.f + tm * 700.f)) / 300.f; const float amp = (h == 1 ? .5f : 0.f) + std::exp(-d * d) / std::sqrt((float)h);
                    s += amp * (sine(h * a) + sine(h * b) + sine(h * c)); }
