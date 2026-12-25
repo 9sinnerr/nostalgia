@@ -2,6 +2,7 @@
 #include "Plugin.h"
 #include "BinaryData.h"
 #include "Raster.h"
+#include "Relief.h"
 using juce::Colour; using juce::Path; using juce::Graphics;
 using R = juce::Rectangle<float>; using Pt = juce::Point<float>;
 
@@ -24,8 +25,8 @@ Colour night(Colour c) {
 }
 void useColours(bool dark) {
   auto pick = [dark](juce::uint32 v) { return dark ? night(Colour(v)) : Colour(v); };
-  ink = pick(0xff1d1a1c); paper = pick(0xfffdfaf6); lilac = pick(0xffd9c8ec); peach = pick(0xfff9cfa3);
-  mint = pick(0xffc3e3cb); lemon = pick(0xfffbe9a0); pink = pick(0xfff6bcc8); pens[0] = ink;
+  ink = pick(0xff4a2433); paper = pick(0xfffff9f4); lilac = pick(0xffd8f5b8); peach = pick(0xffffd9a8);
+  mint = pick(0xffbfe8f7); lemon = pick(0xfffff0a0); pink = pick(0xfff7b5c4); pens[0] = ink;
 }
 // pestaña (-1 = siempre), parametro, x, y, radio, etiqueta
 struct Knob { int tab, id; float x, y, r; const char* label; };
@@ -42,7 +43,9 @@ juce::Typeface::Ptr typeface() {
   return face;
 }
 void text(Graphics& g, const juce::String& s, R r, float size, juce::Justification j = juce::Justification::centred, Colour c = ink) {
-  g.setColour(c); g.setFont(juce::Font(juce::FontOptions(typeface()).withHeight(size))); g.drawText(s, r, j, false);
+  g.setFont(juce::Font(juce::FontOptions(typeface()).withHeight(size)));
+  g.setColour(juce::Colours::black.withAlpha(.2f)); g.drawText(s, r.translated(1.3f, 1.8f), j, false);
+  g.setColour(c); g.drawText(s, r, j, false);
 }
 void crayon(Graphics& g, const Path& p, Colour fill, Colour stroke) {
   g.setColour(fill); g.fillPath(p);
@@ -55,7 +58,25 @@ void sketch(Graphics& g, const Path& p, float w = 2.f) {
   g.setColour(ink); g.strokePath(p, juce::PathStrokeType(w));
   g.setColour(ink.withAlpha(.35f)); g.strokePath(p, juce::PathStrokeType(1.f), juce::AffineTransform::translation(1.3f, -.9f));
 }
-void box(Graphics& g, R r, Colour fill, float corner = 8.f) { Path p; p.addRoundedRectangle(r, corner); g.setColour(fill); g.fillPath(p); sketch(g, p); }
+void box(Graphics& g, R r, Colour fill, float corner = 8.f) {
+  Path p; p.addRoundedRectangle(r, corner);
+  if (fill.getFloatAlpha() > .9f) {
+    g.setColour(juce::Colours::black.withAlpha(.22f)); g.fillRoundedRectangle(r.translated(2.5f, 4), corner);
+    g.setGradientFill(juce::ColourGradient(fill.brighter(.25f), r.getX(), r.getY(), fill.darker(.12f), r.getX(), r.getBottom(), false));
+  } else g.setColour(fill);
+  g.fillPath(p);
+  if (fill.getFloatAlpha() > .9f && r.getHeight() > 16) {
+    g.setColour(juce::Colours::white.withAlpha(.45f)); g.fillRoundedRectangle(r.getX() + 4, r.getY() + 2.5f, r.getWidth() - 8, 3, 1.5f);
+  }
+  sketch(g, p);
+}
+// esfera brillante y perilla con volumen
+void orb(Graphics& g, float x, float y, float r, Colour c) {
+  g.setColour(juce::Colours::black.withAlpha(.28f)); g.fillEllipse(x - r + 2, y - r + 4, r * 2, r * 2);
+  g.setGradientFill(juce::ColourGradient(c.brighter(.7f), x - r * .45f, y - r * .55f, c.darker(.3f), x + r * .8f, y + r, true));
+  g.fillEllipse(x - r, y - r, r * 2, r * 2);
+  g.setColour(ink.withAlpha(.8f)); g.drawEllipse(x - r, y - r, r * 2, r * 2, 1.6f);
+}
 void heart(Graphics& g, float x, float y, float s, bool full) {
   Path p; p.startNewSubPath(x, y + s * .45f);
   p.cubicTo(x - s * .9f, y - s * .15f, x - s * .35f, y - s * .7f, x, y - s * .2f);
@@ -104,6 +125,7 @@ public:
     setResizeLimits(640, 360, 1920, 1080);
     getConstrainer()->setFixedAspectRatio(16.0 / 9.0);
     loadTheme();
+    loadGarden();
     setSize(1152, 648);
     startTimerHz(30);
   }
@@ -146,7 +168,7 @@ public:
     g.drawImageAt(layer, 0, 0);
   }
   void drawUI(Graphics& g) {
-    g.drawImage(dark ? artDark : art, R(0, 0, 1280, 720));
+    g.drawImage(dark ? artDark : artLight, R(0, 0, 1280, 720));
     drawHeader(g);
     drawPresets(g);
     if (tab == 1 || tab == 2 || tab == 3) { g.setColour(paper); g.fillRect(288.f, 134.f, 566.f, 340.f); }
@@ -176,6 +198,7 @@ public:
     if (folded && hit(296, big() ? 616.f : 478.f, 545, 34)) { folded = false; refresh(); return; }
     if (folded && hit(296,516,545,135) && !big()) return;
     if (tab == 5 && hit(288,134,566,340)) { melodyDown(m, e.mods.isPopupMenu()); refresh(); return; }
+    if (tab == 0 && gardenDown(m, e.mods.isPopupMenu())) { refresh(); return; }
     if (hit(880,22,120,42)) themeMenu();
     else if (hit(770,20,45,45)) pr.toggleFavourite(pr.presetName(pr.currentPreset()));
     else if (hit(1155,25,40,35)) setSize(getWidth() > 800 ? 704 : 1152, getWidth() > 800 ? 396 : 648);
@@ -196,10 +219,8 @@ public:
       const int id = y < 584 ? nos::reverb : y < 614 ? nos::chorus : nos::delay;
       startDrag(id, y); sliding = true; slide(x);
     }
-    else if (!folded && hit(306,518,445,90)) { for (int i = 0; i < 4; ++i) if (hit(thumbX[i],518,103,87)) setAnim(i); }
-    else if (!folded && hit(327,615,52,28)) setAnim(0);
-    else if (!folded && hit(437,615,52,28)) setAnim((anim() + 3) % 4);
-    else if (!folded && hit(552,615,52,28)) setAnim((anim() + 1) % 4);
+    else if (!folded && hit(690,482,104,24)) autoAnim = !autoAnim;
+    else if (!folded && hit(300,510,468,110)) { for (int i = 0; i < 12; ++i) if (animButton(i).contains(m)) { autoAnim = false; setAnim(i); } }
     else if (!folded && hit(770,545,60,32)) pr.state.state.setProperty("animOn", !animOn(), nullptr);
     else if (!folded && hit(775,595,53,45)) tab = 4;
     else if (hit(10,662,180,45)) say(juce::String(pr.voices.load()) + " voces sonando");
@@ -214,8 +235,7 @@ public:
       else { drawing = true; stroke = juce::String(pen); addPoint(m); }
     }
     else if (tab == 0 && pianoNote(m) >= 0) { playing = pianoNote(m); pr.keys.noteOn(1, playing, .8f); }
-    else if (tab == 0 && stage().contains(m)) { orbiting = true; last = m; }
-    else for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) { startDrag(k.id, y); break; }
+        else for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) { startDrag(k.id, y); break; }
     refresh();
   }
 
@@ -223,6 +243,7 @@ public:
     const Pt m = e.position / scale();
     if (midiArmed) { if (e.getDistanceFromDragStart() > 6) { midiArmed = false; dragMidi(); } }
     else if (dragNote >= 0) moveNote(m);
+    else if (grabbed >= 0) moveObject(m);
     else if (orbiting) {
       yaw += (m.x - last.x) * .012f; pitch = juce::jlimit(-.1f, 1.2f, pitch + (m.y - last.y) * .008f); last = m;
     }
@@ -233,13 +254,13 @@ public:
       p->setValueNotifyingHost(p->convertTo0to1(range.snapToLegalValue(juce::jlimit(range.start, range.end, dragStart + (dragY - m.y) / 150.f * (range.end - range.start)))));
     }
     else if (playing >= 0) { const int n = pianoNote(m); if (n >= 0 && n != playing) { pr.keys.noteOff(1, playing, 0); playing = n; pr.keys.noteOn(1, n, .8f); } }
-    if (orbiting) repaintStage();
+    if (orbiting || grabbed >= 0) repaintStage();
     else refresh();
   }
   void mouseUp(const juce::MouseEvent&) override { release(); }
   void mouseDoubleClick(const juce::MouseEvent& e) override {
     const Pt m = e.position / scale();
-    if (tab == 0 && stage().contains(m)) { yaw = .12f; pitch = .46f; zoom = 1.38f; }
+    if (tab == 0 && stage().contains(m)) { yaw = .12f; pitch = .46f; zoom = 1.2f; }
     for (auto& k : knobs) if ((k.tab < 0 || k.tab == tab) && m.getDistanceFrom({k.x, k.y}) < k.r + 8) {
       auto* p = pr.param(k.id); p->setValueNotifyingHost(p->getDefaultValue()); }
   }
@@ -256,7 +277,7 @@ private:
   NostalgiaProcessor& pr;
   juce::LookAndFeel_V4 look;
   bool dark = false; int strength = 1;
-  juce::Image wallpaper, artDark;
+  juce::Image wallpaper, artDark, artLight;
   std::unique_ptr<juce::FileChooser> chooser;
 
   static juce::File themeFolder() {
@@ -268,14 +289,25 @@ private:
     dark = v[0] == "1"; strength = v.size() > 1 ? v[1].getIntValue() : 2;
     wallpaper = juce::ImageFileFormat::loadFrom(themeFolder().getChildFile("fondo_usuario"));
     // fondo oscuro a partir del dibujo; el logo y las miniaturas se quedan claros
-    artDark = juce::SoftwareImageType().convert(art).createCopy();
-    juce::Image::BitmapData data(artDark, juce::Image::BitmapData::readWrite);
-    const juce::Rectangle<int> keep[] = {{14,14,98,60},{309,520,97,82},{419,520,97,82},{532,520,103,82},{649,520,98,82}};
-    for (int y = 0; y < data.height; ++y)
-      for (int x = 0; x < data.width; ++x) {
-        bool skip = false; for (auto& k : keep) skip |= k.contains(x, y);
-        if (!skip) data.setPixelColour(x, y, night(data.getPixelColour(x, y)));
+    artLight = embossed(false);
+    artDark = embossed(true);
+  }
+  juce::Image embossed(bool night_) const {
+    juce::Image out(juce::Image::ARGB, art.getWidth(), art.getHeight(), true, juce::SoftwareImageType());
+    { Graphics g(out); g.drawImageAt(art, 0, 0); }
+    {
+      juce::Image::BitmapData data(out, juce::Image::BitmapData::readWrite);
+      std::vector<uint32_t> px((size_t)data.width * data.height);
+      for (int y = 0; y < data.height; ++y) {
+        auto* line = reinterpret_cast<uint32_t*>(data.getLinePointer(y));
+        for (int x = 0; x < data.width; ++x)
+          px[(size_t)y * data.width + x] = night_ && !juce::Rectangle<int>(14, 14, 98, 60).contains(x, y) ? night(Colour(line[x])).getARGB() : line[x];
       }
+      relief::apply(px.data(), data.width, data.height, night_);
+      for (int y = 0; y < data.height; ++y)
+        std::copy_n(px.data() + (size_t)y * data.width, data.width, reinterpret_cast<uint32_t*>(data.getLinePointer(y)));
+    }
+    return out;
   }
   void saveTheme() { themeFolder().getChildFile("tema.txt").replaceWithText(juce::String(dark ? 1 : 0) + " " + juce::String(strength)); refresh(); }
   void themeMenu() {
@@ -311,10 +343,11 @@ private:
   }
   std::vector<cat3d::Face> faces;
   std::vector<uint32_t> ss;
+  std::vector<cat3d::Item> items; int grabbed = -1; bool autoAnim = false;
   juce::Image base, catImage;
   bool dirty = true, fresh = false, moved = false; int tick = 0, footer = 0, shownStep = -1; float ps = 1; double signature = 0;
   bool folded = false, midiArmed = false; int dragNote = -1, grab = 0;
-  float yaw = .12f, pitch = .46f, zoom = 1.38f; bool orbiting = false; Pt last;
+  float yaw = .12f, pitch = .46f, zoom = 1.2f; bool orbiting = false; Pt last;
   const juce::Image art = juce::ImageCache::getFromMemory(BinaryData::fondo_png, BinaryData::fondo_pngSize);
   int tab = 0, first = 0, lastPreset = -1, dragId = -1, playing = -1, pen = 0, toastTicks = 0, confirmTicks = 0;
   float dragY = 0, dragStart = 0, t = 0, press = 0; bool sliding = false, drawing = false;
@@ -330,6 +363,8 @@ private:
   void startDrag(int id, float y) { dragId = id; dragY = y; dragStart = pr.get(id); pr.param(id)->beginChangeGesture(); }
   void slide(float x) { pr.set(dragId, juce::jlimit(0.f, 100.f, (x - 964) / 218.f * 100.f)); }
   void release() {
+    if (grabbed >= 0) saveGarden();
+    grabbed = -1;
     if (dragNote >= 0 && !fresh && !moved && dragNote < (int)pr.melody.notes.size())  // clic sin arrastrar: quitar
       editMelody([&] { pr.melody.notes.erase(pr.melody.notes.begin() + dragNote); });
     dragNote = -1;
@@ -346,6 +381,7 @@ private:
   void repaintStage() { repaint((stage() * scale()).getSmallestIntegerContainer()); }
   void timerCallback() override {
     if (animOn()) t += 1.f / 30.f;
+    if (autoAnim && tick % 180 == 179) setAnim((anim() + 1) % 12);
     press = pr.voices > 0 && animOn() ? 1.f : 0.f;
     if (toastTicks > 0) --toastTicks;
     if (confirmTicks > 0) --confirmTicks;
@@ -436,17 +472,60 @@ private:
   bool big() const { return folded && tab == 0; }
   R stage() const { return { 288, 134, 566, big() ? 476.f : 340.f }; }
   float down() const { return big() ? 70.f : 0.f; }
-  void drawScene(Graphics& g) {  // parte fija del escenario
-    g.setColour(paper); g.fillRect(stage());
-    juce::Random rnd(3); g.setColour(sky);
-    for (int i = 0; i < 80; ++i) { const float x = 345 + rnd.nextFloat() * 405, y = 415 + down() * 2 + rnd.nextFloat() * 36; g.drawLine(x, y, x + 45, y - 7, 1.5f); }
-    if (dark) { g.setColour(Colour(0xff8d82ad)); g.fillEllipse(385, 140 + down(), 310, 310); }
+  void drawScene(Graphics& g) {  // cielo
+    g.setGradientFill(juce::ColourGradient(Colour(dark ? 0xff1d1b3d : 0xff8fdcf7), 0, 134, Colour(dark ? 0xff5a4a7d : 0xfffde3ea), 0, stage().getBottom(), false));
+    g.fillRoundedRectangle(stage().reduced(4), 16);
+    Path p; p.addRoundedRectangle(stage().reduced(4), 16); sketch(g, p);
+  }
+  static R gardenButton(int i) { return { 298.f + i * 98, 144, 92, 24 }; }
+  bool isDog() const { return (bool)pr.state.state.getProperty("dog", false); }
+  void loadGarden() {
+    items.clear();
+    for (auto& part : juce::StringArray::fromTokens(pr.state.state.getProperty("garden").toString(), ";", "")) {
+      auto v = juce::StringArray::fromTokens(part, " ", "");
+      if (v.size() == 3 && items.size() < 40) items.push_back({ juce::jlimit(0, 4, v[0].getIntValue()), v[1].getFloatValue(), v[2].getFloatValue() });
+    }
+    if (items.size() < 2 || items[0].type != 0 || items[1].type != 1) items = cat3d::garden();
+  }
+  void saveGarden() {
+    juce::String s;
+    for (auto& it : items) s << it.type << " " << it.x << " " << it.z << ";";
+    pr.state.state.setProperty("garden", s, nullptr);
+  }
+  int objectAt(Pt m) const {
+    for (auto it = faces.rbegin(); it != faces.rend(); ++it) if (facePath(*it).contains(m)) return it->obj;
+    return -1;
+  }
+  bool gardenDown(Pt m, bool right) {
+    if (!stage().contains(m)) return false;
+    for (int i = 0; i < 4; ++i) if (gardenButton(i).contains(m)) {
+      if (i == 3) pr.state.state.setProperty("dog", !isDog(), nullptr);
+      else if (i == 2) { items = cat3d::garden(); yaw = .12f; pitch = .46f; zoom = 1.2f; }
+      else if (items.size() < 40) {
+        auto& r = juce::Random::getSystemRandom();
+        items.push_back({ i == 0 ? 2 : 3, r.nextFloat() * 280 - 140, r.nextFloat() * 80 + 50 });
+      }
+      saveGarden(); return true;
+    }
+    if (pianoNote(m) >= 0) return false;
+    last = m; grabbed = objectAt(m);
+    if (right) { if (grabbed >= 2) { items.erase(items.begin() + grabbed); saveGarden(); } grabbed = -1; return true; }
+    if (grabbed < 0) orbiting = true;
+    return true;
+  }
+  void moveObject(Pt m) {
+    if (grabbed < 0 || grabbed >= (int)items.size()) return;
+    const float z = zoom * (big() ? 1.3f : 1.f), dx = (m.x - last.x) / z, dz = (m.y - last.y) / (z * juce::jmax(.3f, std::sin(pitch)));
+    auto& it = items[(size_t)grabbed];
+    it.x = juce::jlimit(-230.f, 230.f, it.x + dx * std::cos(yaw) - dz * std::sin(yaw));
+    it.z = juce::jlimit(-170.f, 170.f, it.z + dx * std::sin(yaw) + dz * std::cos(yaw));
+    last = m;
   }
   void drawCat(Graphics& g) {
-    faces = cat3d::build(yaw, pitch, zoom * (big() ? 1.3f : 1.f), t, anim(), press, playing);
+    faces = cat3d::build(yaw, pitch, zoom * (big() ? 1.3f : 1.f), t, anim(), press, playing, items, isDog());
     for (auto& f : faces) for (float& y : f.y) y += down();
     const R st = stage();
-    const float k = juce::jmin(1.5f, scale() * ps);
+    const float k = juce::jmin(1.25f, scale() * ps);
     const int w = juce::roundToInt(st.getWidth() * k), h = juce::roundToInt(st.getHeight() * k);
     ss.resize((size_t)w * h * 4);
     raster::scene(ss.data(), w * 2, h * 2, faces, st.getX(), st.getY(), k * 2);
@@ -457,7 +536,10 @@ private:
         raster::half(ss.data() + (size_t)y * 4 * w, ss.data() + (size_t)(y * 2 + 1) * 2 * w, reinterpret_cast<uint32_t*>(data.getLinePointer(y)), w);
     }
     g.drawImage(catImage, st);
-    if (animOn() && (pr.voices > 0 || anim() == 1))
+    const char* const names[] = {"+ Margarita", "+ Lirio", "Reiniciar", isDog() ? "Ver gato" : "Ver perro"};
+    for (int i = 0; i < 4; ++i) { g.setColour(paper.withAlpha(.88f)); g.fillRoundedRectangle(gardenButton(i), 8); text(g, names[i], gardenButton(i), 14); }
+    text(g, U("Arrastra objetos para moverlos · arrastra el cielo para girar · clic derecho quita flores"), {292, stage().getBottom() - 22, 558, 16}, 11);
+    if (animOn() && (pr.voices > 0 || anim() == 1 || anim() == 10))
       for (int i = 0; i < 5; ++i) {
         const float ph = std::fmod(t * .45f + i / 5.f, 1.f);
         noteIcon(g, 640 + i * 36.f + std::sin(t * 3 + i) * 10, 300 - ph * 140, 30 - ph * 14);
@@ -466,7 +548,7 @@ private:
       const float ph = std::fmod(t * .3f + i / 3.f, 1.f);
       text(g, "z", {560 + ph * 70, 220 - ph * 80 + down(), 40, 40}, 18 + ph * 22);
     }
-    if (animOn() && anim() == 2) for (int i = 0; i < 6; ++i)
+    if (animOn() && (anim() == 2 || anim() == 8)) for (int i = 0; i < 6; ++i)
       heart(g, 330.f + i * 95, 260 - std::fmod(t * 60 + i * 37, 110.f), 16, true);
   }
   void drawCanvas(Graphics& g) {
@@ -592,30 +674,36 @@ private:
     for (int i = 0; i < 4; ++i) button(g, {340.f + i * 118, 350, 112, 40}, dtimes[i], i == (int)pr.get(nos::dtime));
   }
   void drawKnob(Graphics& g, const Knob& k) {
-    const float v = pr.get(k.id), a = -2.35f + pr.param(k.id)->convertTo0to1(v) * 4.7f;
+    const float v = pr.get(k.id), norm = pr.param(k.id)->convertTo0to1(v), a = -2.35f + norm * 4.7f;
     const juce::String value = k.id == nos::rhythm ? juce::String(rhythms[(int)v]) : juce::String((int)v) + "%";
     if (k.tab < 0) {
-      g.setColour(paper); g.fillEllipse(k.x - k.r + 4, k.y - k.r + 4, k.r * 2 - 8, k.r * 2 - 8);
       if (k.id == nos::cutoff) patch(g, 957, 356, 46, 22, value, 17);
       else if (k.id == nos::env) patch(g, 1209, 356, 46, 22, value, 17);
-      else if (k.id == nos::res) patch(g, k.x, 381, 50, 18, value, 17);
-      else if (k.r > 20) patch(g, k.id == nos::sustain ? 1167.f : k.x, 252, 54, 20, value, 17);
-      else patch(g, k.x, 509, 62, 18, value, 16);
+      else if (k.id == nos::res) patch(g, k.x, 383, 50, 16, value, 16);
+      else if (k.r > 20) patch(g, k.id == nos::sustain ? 1167.f : k.x, 253, 54, 18, value, 16);
+      else patch(g, k.x, 510, 62, 16, value, 15);
     } else {
-      Path c; c.addEllipse(k.x - k.r, k.y - k.r, k.r * 2, k.r * 2); g.setColour(paper); g.fillPath(c); sketch(g, c);
-      text(g, U(k.label), {k.x - 70, k.y - k.r - 24, 140, 18}, 17);
-      text(g, value, {k.x - 50, k.y + k.r + 2, 100, 18}, 15);
+      text(g, U(k.label), {k.x - 70, k.y - k.r - 26, 140, 18}, 17);
+      text(g, value, {k.x - 50, k.y + k.r + 6, 100, 18}, 15);
     }
-    g.setColour(ink); g.drawLine(k.x, k.y, k.x + std::sin(a) * k.r * .8f, k.y - std::cos(a) * k.r * .8f, 3.5f);
+    // arco de valor, aro, tapa y marcador
+    Path track, fill; track.addCentredArc(k.x, k.y, k.r + 4, k.r + 4, 0, -2.35f, 2.35f, true); fill.addCentredArc(k.x, k.y, k.r + 4, k.r + 4, 0, -2.35f, a, true);
+    g.setColour(ink.withAlpha(.18f)); g.strokePath(track, juce::PathStrokeType(3.5f));
+    g.setColour(Colour(0xffee7f9b)); g.strokePath(fill, juce::PathStrokeType(3.5f));
+    orb(g, k.x, k.y, k.r, pink);
+    orb(g, k.x, k.y - 1, k.r * .68f, paper);
+    orb(g, k.x + std::sin(a) * k.r * .45f, k.y - 1 - std::cos(a) * k.r * .45f, k.r * .14f + 1, ink);
   }
+  static R animButton(int i) { return { 304.f + (i % 4) * 115, 512.f + (i / 4) * 34, 110, 30 }; }
   void drawAnimation(Graphics& g) {
     button(g, {802,482,32,24}, "-", false);
-    g.setColour(Colour(0xff9b7fc4)); g.drawRoundedRectangle(thumbX[anim()] - 1, 517, 105, 89, 8, 4);
+    button(g, {690,482,104,24}, autoAnim ? U("Auto sí") : U("Auto no"), autoAnim);
+    const char* const names[] = {"Tocar","Bailar","Saltar","Dormir","Saludar","Girar","Rock","Estirarse","Amor","Mariposa","Maullar","Caminar"};
+    for (int i = 0; i < 12; ++i) button(g, animButton(i), names[i], i == anim());
     if (!animOn()) {
       box(g, {773,547,53,28}, paper, 14); g.setColour(ink); g.drawEllipse(776, 550, 22, 22, 2);
       patch(g, 792, 530, 44, 22, "OFF", 17);
     }
-    if (tab == 4) { g.setColour(pink.withAlpha(.5f)); g.fillRoundedRectangle(775, 595, 53, 45, 8); }
   }
   void drawRight(Graphics& g) {
     text(g, juce::String((int)pr.get(nos::volume)), {1140,145,48,24}, 16, juce::Justification::centredRight);
@@ -628,8 +716,11 @@ private:
     for (int i = 0; i < 3; ++i) {
       const float y = 569 + i * 30.f, v = pr.get(fx[i]);
       g.setColour(paper); g.fillRect(960.f, y - 11, 228.f, 22.f);
-      box(g, {964,y - 6,218,12}, paper, 6); g.setColour(cols[i]); g.fillRoundedRectangle(965, y - 5, 216 * v / 100, 10, 5);
-      Path dot; dot.addEllipse(964 + 218 * v / 100 - 9, y - 9, 18, 18); g.setColour(paper); g.fillPath(dot); sketch(g, dot);
+      g.setColour(paper.darker(.18f)); g.fillRoundedRectangle(964, y - 6, 218, 12, 6);  // ranura hundida
+      g.setColour(juce::Colours::black.withAlpha(.2f)); g.fillRoundedRectangle(967, y - 5, 212, 4, 2);
+      g.setGradientFill(juce::ColourGradient(cols[i].brighter(.4f), 0, y - 5, cols[i].darker(.25f), 0, y + 5, false)); g.fillRoundedRectangle(965, y - 4, 216 * v / 100, 9, 4);
+      g.setColour(ink); g.drawRoundedRectangle(964, y - 6, 218, 12, 6, 1.5f);
+      orb(g, 964 + 218 * v / 100, y, 10, paper);
       patch(g, 1215, y, 46, 20, juce::String((int)v) + "%", 16);
     }
   }
